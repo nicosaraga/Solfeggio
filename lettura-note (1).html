@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Che nota è? — Lettura note in chiave di violino</title>
+
+<!-- Font: Fraunces (display) + Instrument Sans (UI) -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+
+<!-- VexFlow: libreria per disegnare pentagramma e note in modo musicalmente corretto -->
+<script src="https://cdn.jsdelivr.net/npm/vexflow@4.2.2/build/cjs/vexflow.js"></script>
+
+<style>
+  /* ===== Token di design =====
+     Sfondo ardesia (leggìo in penombra) · scheda avorio come spartito reale ·
+     accento ottone (metronomo/ottoni) · verde/rosso solo per il feedback. */
+  :root {
+    --ink:      #20242E;   /* nero-inchiostro su carta */
+    --slate:    #1B1E28;   /* sfondo ambiente */
+    --slate-2:  #232733;   /* pannelli */
+    --paper:    #FBF7EF;   /* carta avorio dello spartito */
+    --brass:    #C9A24B;   /* accento ottone */
+    --brass-dk: #A8842F;
+    --muted:    #9AA0AE;   /* testo secondario */
+    --line:     #333A49;   /* divisori */
+    --ok:       #2FA36B;   /* risposta corretta */
+    --ko:       #D1493F;   /* risposta sbagliata */
+    --radius:   14px;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 20px;
+    background:
+      radial-gradient(1200px 600px at 50% -10%, #262b39 0%, var(--slate) 55%);
+    color: #E7E9EE;
+    font-family: "Instrument Sans", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .app {
+    width: 100%;
+    max-width: 560px;
+  }
+
+  /* ===== Intestazione ===== */
+  .eyebrow {
+    font-size: 12px;
+    letter-spacing: 0.22em;
+    text-transform: uppercase;
+    color: var(--brass);
+    font-weight: 600;
+    text-align: center;
+    margin: 0 0 6px;
+  }
+  h1 {
+    font-family: "Fraunces", Georgia, serif;
+    font-weight: 600;
+    font-size: clamp(30px, 6vw, 42px);
+    line-height: 1.05;
+    text-align: center;
+    margin: 0 0 22px;
+  }
+
+  /* ===== Scheda spartito (l'elemento firma) ===== */
+  .card {
+    background: var(--paper);
+    border-radius: var(--radius);
+    border-top: 3px solid var(--brass);
+    box-shadow:
+      0 1px 0 rgba(255,255,255,0.04) inset,
+      0 24px 50px -20px rgba(0,0,0,0.65);
+    padding: 8px 10px 4px;
+    overflow: hidden;
+  }
+  /* Contenitore SVG di VexFlow: qui applico l'animazione d'ingresso */
+  #score {
+    display: flex;
+    justify-content: center;
+    min-height: 260px;
+  }
+  #score svg { max-width: 100%; height: auto; }
+
+  @keyframes noteIn {
+    from { opacity: 0; transform: translateY(-12px) scale(0.99); }
+    to   { opacity: 1; transform: translateY(0)     scale(1); }
+  }
+  .score-anim { animation: noteIn 0.45s cubic-bezier(0.2, 0.7, 0.3, 1); }
+
+  /* ===== Pulsanti risposta ===== */
+  .options {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    margin-top: 22px;
+  }
+  .opt {
+    font-family: "Instrument Sans", sans-serif;
+    font-size: 20px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    padding: 18px 8px;
+    color: #E7E9EE;
+    background: var(--slate-2);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    cursor: pointer;
+    transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+  }
+  .opt .hint { display: block; font-size: 11px; font-weight: 500; color: var(--muted); margin-top: 4px; }
+  .opt:hover:not(:disabled) { background: #2b3040; border-color: #3d465a; }
+  .opt:active:not(:disabled) { transform: translateY(1px); }
+  .opt:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+  .opt:disabled { cursor: default; }
+
+  /* Stati dopo la risposta */
+  .opt.correct { background: var(--ok); border-color: var(--ok); color: #fff; }
+  .opt.correct .hint { color: rgba(255,255,255,0.75); }
+  .opt.wrong   { background: var(--ko); border-color: var(--ko); color: #fff; }
+  .opt.wrong .hint { color: rgba(255,255,255,0.75); }
+  .opt.dim     { opacity: 0.45; }
+
+  /* ===== Riga feedback + Prossima nota ===== */
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 18px;
+    min-height: 48px;
+  }
+  .feedback { font-size: 17px; font-weight: 600; }
+  .feedback.ok { color: var(--ok); }
+  .feedback.ko { color: var(--ko); }
+
+  .next {
+    font-family: "Instrument Sans", sans-serif;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink);
+    background: var(--brass);
+    border: none;
+    border-radius: 10px;
+    padding: 12px 18px;
+    cursor: pointer;
+    transition: background 0.15s ease, opacity 0.15s ease, transform 0.08s ease;
+  }
+  .next:hover { background: #d7b25e; }
+  .next:active { transform: translateY(1px); }
+  .next:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+  .next[hidden] { display: none; }
+
+  /* ===== Punteggio ===== */
+  .score-bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    margin-top: 26px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 14px;
+  }
+  .score-bar b { color: #E7E9EE; font-weight: 600; }
+  .score-bar .pct { color: var(--brass); font-weight: 600; }
+  .spacer { flex: 1; }
+  .reset {
+    font-family: "Instrument Sans", sans-serif;
+    font-size: 13px;
+    color: var(--muted);
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 12px;
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease;
+  }
+  .reset:hover { color: #E7E9EE; border-color: #3d465a; }
+  .reset:focus-visible { outline: 2px solid var(--brass); outline-offset: 2px; }
+
+  .kbd-hint { text-align: center; color: var(--muted); font-size: 12px; margin-top: 16px; }
+  .kbd-hint kbd {
+    font-family: monospace; background: var(--slate-2);
+    border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 11px;
+  }
+
+  /* ===== Log risposte sbagliate ===== */
+  .log {
+    margin-top: 26px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+  }
+  .log[hidden] { display: none; }
+  .log-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .log-head h2 {
+    font-family: "Instrument Sans", sans-serif;
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0;
+  }
+  .log-head h2 b { color: var(--ko); }
+  .log-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+    gap: 12px;
+  }
+  .log-item {
+    background: var(--slate-2);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .log-item .mini {
+    background: var(--paper);
+    display: flex;
+    justify-content: center;
+    padding: 4px 0;
+  }
+  .log-item .mini svg { max-width: 100%; height: auto; }
+  .log-item .meta { padding: 10px 12px 12px; }
+  .log-item .meta .note { font-size: 18px; font-weight: 600; color: var(--ok); }
+  .log-item .meta .said { font-size: 13px; color: var(--muted); margin-top: 2px; }
+  .log-item .meta .said b { color: var(--ko); font-weight: 600; }
+
+  /* ===== Responsive (tablet / portrait) ===== */
+  @media (max-width: 560px) {
+    .options { grid-template-columns: repeat(2, 1fr); }
+  }
+
+  /* Rispetta chi preferisce meno animazioni */
+  @media (prefers-reduced-motion: reduce) {
+    .score-anim { animation: none; }
+    .opt, .next, .reset { transition: none; }
+  }
+</style>
+</head>
+<body>
+  <main class="app">
+    <p class="eyebrow">Chiave di violino</p>
+    <h1>Che nota è?</h1>
+
+    <!-- Scheda spartito -->
+    <div class="card">
+      <div id="score" aria-label="Pentagramma con una nota da riconoscere"></div>
+    </div>
+
+    <!-- 4 pulsanti risposta (generati via JS) -->
+    <div class="options" id="options" role="group" aria-label="Risposte possibili"></div>
+
+    <!-- Feedback + prossima nota -->
+    <div class="row">
+      <span class="feedback" id="feedback" aria-live="polite"></span>
+      <button class="next" id="next" hidden>Prossima nota →</button>
+    </div>
+
+    <!-- Punteggio -->
+    <div class="score-bar">
+      <span>Corrette <b id="correct">0</b> / <b id="total">0</b></span>
+      <span class="pct" id="pct">—</span>
+      <span class="spacer"></span>
+      <button class="reset" id="reset">Azzera punteggio</button>
+    </div>
+
+    <!-- Log delle risposte sbagliate, per rivedere le note a posteriori -->
+    <section class="log" id="log" hidden>
+      <div class="log-head">
+        <h2>Da rivedere · <b id="logCount">0</b></h2>
+        <button class="reset" id="clearLog">Svuota</button>
+      </div>
+      <div class="log-grid" id="logGrid"></div>
+    </section>
+
+    <p class="kbd-hint">Tasti <kbd>1</kbd>–<kbd>4</kbd> per rispondere · <kbd>↵</kbd> per la prossima</p>
+  </main>
+
+<script>
+/* =========================================================================
+   LOGICA DEL QUIZ
+   ========================================================================= */
+
+const { Renderer, Stave, StaveNote, Voice, Formatter } = Vex.Flow;
+
+/* Le 7 note naturali in italiano. Mappate ai nomi VexFlow (c d e f g a b). */
+const NAMES = ["DO", "RE", "MI", "FA", "SOL", "LA", "SI"];
+
+/* Intervallo A3 → C6: copre il pentagramma più due tagli addizionali
+   sopra (LA5, SI5, DO6) e due sotto (SI3, LA3), come da specifica.
+   Ogni voce: nome italiano da mostrare + chiave VexFlow per il disegno. */
+const NOTES = [
+  { it: "LA",  key: "a/3" }, // 2° taglio sotto
+  { it: "SI",  key: "b/3" },
+  { it: "DO",  key: "c/4" }, // 1° taglio sotto (DO centrale)
+  { it: "RE",  key: "d/4" },
+  { it: "MI",  key: "e/4" }, // 1ª riga del pentagramma
+  { it: "FA",  key: "f/4" },
+  { it: "SOL", key: "g/4" },
+  { it: "LA",  key: "a/4" },
+  { it: "SI",  key: "b/4" },
+  { it: "DO",  key: "c/5" },
+  { it: "RE",  key: "d/5" },
+  { it: "MI",  key: "e/5" },
+  { it: "FA",  key: "f/5" }, // 5ª riga del pentagramma
+  { it: "SOL", key: "g/5" },
+  { it: "LA",  key: "a/5" }, // 1° taglio sopra
+  { it: "SI",  key: "b/5" },
+  { it: "DO",  key: "c/6" }, // 2° taglio sopra
+];
+
+/* Stato del gioco */
+let correct = 0;
+let total = 0;
+let current = null;   // nota attualmente mostrata
+let options = [];     // le 4 opzioni correnti
+let answered = false; // blocca risposte multiple sulla stessa nota
+
+/* Riferimenti DOM */
+const scoreEl   = document.getElementById("score");
+const optionsEl = document.getElementById("options");
+const feedbackEl= document.getElementById("feedback");
+const nextBtn   = document.getElementById("next");
+const resetBtn  = document.getElementById("reset");
+const correctEl = document.getElementById("correct");
+const totalEl   = document.getElementById("total");
+const pctEl     = document.getElementById("pct");
+const logEl      = document.getElementById("log");
+const logGridEl  = document.getElementById("logGrid");
+const logCountEl = document.getElementById("logCount");
+const clearLogBtn= document.getElementById("clearLog");
+
+/* --- Utilità: mescola un array (Fisher–Yates) --- */
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/* --- Disegna il pentagramma con la nota tramite VexFlow --- */
+function drawNote(note) {
+  scoreEl.innerHTML = ""; // pulisco il render precedente
+
+  const W = 380, H = 260;
+  const renderer = new Renderer(scoreEl, Renderer.Backends.SVG);
+  renderer.resize(W, H);
+  const ctx = renderer.getContext();
+
+  // Pentagramma in chiave di violino. y=100 lascia spazio ai tagli sopra/sotto.
+  const stave = new Stave(10, 100, W - 20);
+  stave.addClef("treble");
+  stave.setContext(ctx).draw();
+
+  // Una singola semibreve: nota "aperta" e pulita, senza gambo.
+  // VexFlow aggiunge da solo i tagli addizionali quando servono.
+  const staveNote = new StaveNote({ keys: [note.key], duration: "w", clef: "treble" });
+
+  const voice = new Voice({ num_beats: 4, beat_value: 4 });
+  voice.addTickables([staveNote]);
+  new Formatter().joinVoices([voice]).format([voice], W - 110);
+  voice.draw(ctx, stave);
+
+  // Riavvio dell'animazione d'ingresso
+  scoreEl.classList.remove("score-anim");
+  void scoreEl.offsetWidth; // forza il reflow
+  scoreEl.classList.add("score-anim");
+}
+
+/* --- Costruisce 4 opzioni: la corretta + 3 nomi diversi, plausibili --- */
+function buildOptions(correctIt) {
+  const distractors = shuffle(NAMES.filter(n => n !== correctIt)).slice(0, 3);
+  return shuffle([correctIt, ...distractors]);
+}
+
+/* --- Renderizza i pulsanti risposta --- */
+function renderOptions() {
+  optionsEl.innerHTML = "";
+  options.forEach((name, i) => {
+    const btn = document.createElement("button");
+    btn.className = "opt";
+    btn.dataset.note = name;
+    btn.innerHTML = `${name}<span class="hint">${i + 1}</span>`;
+    btn.addEventListener("click", () => handleAnswer(btn, name));
+    optionsEl.appendChild(btn);
+  });
+}
+
+/* --- Genera una nuova domanda --- */
+function newQuestion() {
+  answered = false;
+  current = NOTES[Math.floor(Math.random() * NOTES.length)];
+  options = buildOptions(current.it);
+
+  drawNote(current);
+  renderOptions();
+
+  feedbackEl.textContent = "";
+  feedbackEl.className = "feedback";
+  nextBtn.hidden = true;
+}
+
+/* --- Gestisce la risposta dell'utente --- */
+function handleAnswer(btn, chosen) {
+  if (answered) return;
+  answered = true;
+  total++;
+
+  const isRight = chosen === current.it;
+  if (isRight) correct++;
+
+  // Evidenzia i pulsanti: verde sulla corretta, rosso sulla scelta sbagliata
+  document.querySelectorAll(".opt").forEach(b => {
+    b.disabled = true;
+    if (b.dataset.note === current.it) {
+      b.classList.add("correct");
+    } else if (b === btn) {
+      b.classList.add("wrong");
+    } else {
+      b.classList.add("dim");
+    }
+  });
+
+  // Messaggio di feedback
+  if (isRight) {
+    feedbackEl.textContent = "Esatto";
+    feedbackEl.className = "feedback ok";
+  } else {
+    feedbackEl.textContent = `Era ${current.it}`;
+    feedbackEl.className = "feedback ko";
+    logWrong(current, chosen);
+  }
+
+  updateScore();
+  nextBtn.hidden = false;
+  nextBtn.focus();
+}
+
+/* --- Aggiorna il contatore e la percentuale --- */
+function updateScore() {
+  correctEl.textContent = correct;
+  totalEl.textContent = total;
+  pctEl.textContent = total ? Math.round((correct / total) * 100) + "%" : "—";
+}
+
+/* --- Azzera il punteggio e riparte --- */
+function resetScore() {
+  correct = 0;
+  total = 0;
+  updateScore();
+  newQuestion();
+}
+
+/* --- Scorciatoie da tastiera --- */
+document.addEventListener("keydown", (e) => {
+  if (!answered && ["1", "2", "3", "4"].includes(e.key)) {
+    const btn = optionsEl.children[Number(e.key) - 1];
+    if (btn) btn.click();
+  } else if (answered && (e.key === "Enter" || e.key === " ")) {
+    e.preventDefault();
+    newQuestion();
+  }
+});
+
+/* =========================================================================
+   LOG DELLE RISPOSTE SBAGLIATE
+   Provo a salvarlo in localStorage così resta anche riaprendo il file.
+   Se il browser blocca lo storage (es. anteprima in sandbox), il log resta
+   comunque valido per la sessione corrente: nessun errore, solo niente
+   persistenza tra un'apertura e l'altra.
+   ========================================================================= */
+const LOG_KEY = "lettura-note:wrong-log";
+const LOG_MAX = 50; // tengo solo le ultime 50 per non gonfiare lo storage
+let wrongLog = [];
+
+function persistLog() {
+  try { localStorage.setItem(LOG_KEY, JSON.stringify(wrongLog)); } catch (e) { /* storage non disponibile */ }
+}
+function hydrateLog() {
+  try {
+    const raw = localStorage.getItem(LOG_KEY);
+    if (raw) wrongLog = JSON.parse(raw);
+  } catch (e) { /* si parte da vuoto */ }
+}
+
+/* Disegna un pentagramma in miniatura con la nota indicata */
+function drawMiniNote(container, key) {
+  const W = 150, H = 130;
+  const renderer = new Renderer(container, Renderer.Backends.SVG);
+  renderer.resize(W, H);
+  const ctx = renderer.getContext();
+  const stave = new Stave(4, 44, W - 8);
+  stave.addClef("treble");
+  stave.setContext(ctx).draw();
+  const n = new StaveNote({ keys: [key], duration: "w", clef: "treble" });
+  const voice = new Voice({ num_beats: 4, beat_value: 4 });
+  voice.addTickables([n]);
+  new Formatter().joinVoices([voice]).format([voice], W - 70);
+  voice.draw(ctx, stave);
+}
+
+/* Costruisce la card di una voce del log (mini-pentagramma + esito) */
+function makeLogItem(entry) {
+  const item = document.createElement("div");
+  item.className = "log-item";
+
+  const mini = document.createElement("div");
+  mini.className = "mini";
+  item.appendChild(mini);
+
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.innerHTML = `<div class="note">${entry.it}</div>
+                    <div class="said">hai detto <b>${entry.chosen}</b></div>`;
+  item.appendChild(meta);
+  return item; // il disegno del pentagramma avviene dopo l'inserimento nel DOM
+}
+
+/* Ridisegna tutto il log (all'avvio e dopo lo svuotamento), più recenti in alto */
+function renderLog() {
+  logGridEl.innerHTML = "";
+  for (let i = wrongLog.length - 1; i >= 0; i--) {
+    const item = makeLogItem(wrongLog[i]);
+    logGridEl.appendChild(item);
+    drawMiniNote(item.querySelector(".mini"), wrongLog[i].key);
+  }
+  logCountEl.textContent = wrongLog.length;
+  logEl.hidden = wrongLog.length === 0;
+}
+
+/* Registra una nuova risposta sbagliata */
+function logWrong(note, chosen) {
+  const entry = { key: note.key, it: note.it, chosen };
+  wrongLog.push(entry);
+  if (wrongLog.length > LOG_MAX) wrongLog.shift();
+  persistLog();
+  const item = makeLogItem(entry);
+  logGridEl.prepend(item);
+  drawMiniNote(item.querySelector(".mini"), entry.key);
+  // Mantiene il DOM allineato al log dopo l'eventuale taglio
+  while (logGridEl.children.length > wrongLog.length) {
+    logGridEl.removeChild(logGridEl.lastChild);
+  }
+  logCountEl.textContent = wrongLog.length;
+  logEl.hidden = false;
+}
+
+/* Svuota il log (indipendente dall'azzeramento del punteggio) */
+function clearLog() {
+  wrongLog = [];
+  persistLog();
+  renderLog();
+}
+
+/* --- Eventi --- */
+nextBtn.addEventListener("click", newQuestion);
+resetBtn.addEventListener("click", resetScore);
+clearLogBtn.addEventListener("click", clearLog);
+
+/* --- Avvio --- */
+hydrateLog();
+renderLog();
+updateScore();
+newQuestion();
+</script>
+</body>
+</html>
